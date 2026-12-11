@@ -1,0 +1,43 @@
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Model weights, adapters, and experiment runs
+*.safetensors
+*.bin
+*.gguf
+*.ggml
+*.pt
+*.pth
+*.npz
+models/
+weights/
+adapters/
+checkpoints/
+runs/
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+*.sqlite
+*.db

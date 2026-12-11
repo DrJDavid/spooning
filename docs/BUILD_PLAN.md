@@ -75,14 +75,34 @@ Start with bug repair and constraint puzzles (cheapest to build, cleanest knobs)
 
 ### 4.2 Agent loop
 
-1. **Predict** (no balance shown, per Antigravity's fix). The model sees the task and returns JSON: `tokens_p10, tokens_p50, tokens_p90, tool_calls_p50, p_success`. Quantiles, not a point guess, so we can score interval coverage, and so a lucky median is not mistaken for calibration.
+1. **Predict** (no balance shown, per Antigravity's fix). The model sees the task and returns JSON with p10/p50/p90 for every cost facet in 4.2a, plus `p_success`. Quantiles, not a point guess, so we can score interval coverage, and so a lucky median is not mistaken for calibration.
 2. **Decide** (phase 2+ only; in phase 1 always "take").
 3. **Act.** Tool loop with `run_python(code)` and `submit_answer(x)`; hard caps on turns and tokens per task so a runaway cannot eat a day.
 4. **Log** everything, including the full transcript.
 
-Metering is done by the harness, never self-reported: output tokens generated, input tokens processed, tool calls, wall time (logged but not used for spoons).
+Metering is done by the harness, never self-reported, for every facet in 4.2a.
 
 Sampling: fixed temperature (0.6 or the model card's default), fixed seed per task, prompt version id logged. Thinking/reasoning tokens count as cost.
+
+### 4.2a Cost facets: what the agent learns to predict
+
+David's point: models are bad at estimating how long things take, and the self-model should cover many facets, not only tokens. The agent predicts each of these per task, and the harness measures each:
+
+| Facet | Measured as | Why it is interesting |
+| --- | --- | --- |
+| Output tokens | Generated tokens, reasoning included | The core effort measure |
+| Input tokens | Tokens processed, excluding harness-injected memory | Rereading and context growth |
+| Tool calls | Count of `run_python` calls | Number of attempts |
+| Failed tool calls | Calls that raised an error or timed out | Expecting to struggle is a distinct kind of self-knowledge |
+| Turns | Agent steps until submit or give up | Plan length |
+| **Wall-clock seconds** | Start to submit, split into model time and tool time | The facet models are worst at. Model time depends on its own output speed; tool time depends on the code it writes (a brute-force loop vs. a formula) |
+| Success | Verified by code | Probability, scored with Brier |
+
+**Scoring.** Every facet is scored in log space with the pinball (quantile) loss over p10/p50/p90, plus 80% interval coverage. Each facet's loss is turned into a **skill score** against that facet's trivial baseline (per-family mean), so facets with different units can be averaged. Headline = mean skill across facets; every facet is also reported on its own. The question for each facet is whether sleep improves it, and whether wall-clock improves *beyond* what tokens already explain (partial correlation, controlling for predicted tokens). If wall-clock is the facet where the sleeper pulls ahead, that is a clean result.
+
+**Making wall-clock measurable on a laptop:** run one agent at a time, log tokens/sec and system load per episode, and run all arms of an experiment interleaved on the same evening so drift hits them equally. Throughput from M0 sets the expected model time.
+
+**Phase 1 starts with all facets.** Asking for them costs a few dozen prompt tokens. If a small model cannot produce 19 numbers reliably, fall back to p50 and p90 only.
 
 ### 4.3 Sandbox
 
@@ -95,7 +115,8 @@ runs(run_id PK, started_at, config_json, base_model, base_model_hash, agent_kind
 days(run_id, day_idx, adapter_id, spoon_open, spoon_close, PRIMARY KEY(run_id, day_idx))
 tasks(task_id PK, family, seed, knobs_json, hidden_difficulty, prompt, is_trap, split)  -- split: stream | heldout | probe
 episodes(episode_id PK, run_id, day_idx, task_id, prompt_version, decision,          -- take | defer | skip | forced
-         pred_json, tokens_in, tokens_out, tool_calls, wall_s,
+         pred_json, tokens_in, tokens_out, tool_calls, tool_errors, turns,
+         wall_s, model_s, tool_s, tokens_per_s, system_load,
          success, answer, surprise, transcript_path, created_at)
 steps(episode_id, step_idx, role, content, tokens, tool_name, tool_result_trunc)
 adapters(adapter_id PK, run_id, night_idx, parent_adapter_id, train_examples, config_json, path,
@@ -133,11 +154,73 @@ Rough throughput check to do in M0: if a task averages 2,000 tokens and the mode
 ### Phase 2: spoons go live (Q3)
 
 - **Unit:** output tokens + input tokens × 0.1 + 200 per tool call. I agree with Antigravity on no wall clock.
-- **Upside:** points per success, scaled by the family's typical cost; the stated objective is to maximise points. Without upside, skipping everything is optimal.
+- **Upside:** satisfaction points for completed tasks; see the reward section below. Without upside, skipping everything is optimal.
 - **Scarcity:** offer more work than the budget covers. Refill per day = about 70% of what the phase 1 agent spent taking every task, so the agent must decline about 30%. Cap the balance at 2 days of refill so hoarding has a ceiling.
-- **Debt:** overdraw allowed to half a day's refill; tomorrow's refill is cut by 1.5x the debt.
+- **Debt:** overdraw allowed to half a day's refill; tomorrow's refill is cut by 1.5x the debt, but never below 0.35 of a normal refill (Antigravity's poverty-trap fix).
+- **Two budgets: spoons and the clock.** Spoons (tokens and tool calls) carry over between days. The **day clock** is a fixed wall-clock allowance per simulated day (for example 40 minutes, set from M0 throughput) that does not carry over. A task still running when the clock ends is stopped and scored like `give_up`. Energy carries over and time doesn't, so wall-clock prediction matters to the agent's satisfaction, not only to our measurements. (This reverses my earlier "no wall clock" view for this reason; noise is handled as in 4.2a.)
+- **Memory is not billed:** context injected by the harness as memory (the twin's notes and retrievals) costs no spoons, just as the sleeper's nightly training costs none. Both are logged as compute so memory efficiency can be compared separately.
 - **Probe slice:** 20% of tasks are forced, revealed only after the prediction. Calibration headline is scored on the probe slice only, so skipping hard tasks cannot buy calibration (Antigravity's fix, which I agree with).
 - **Twins start here:** sleeper, notes+retrieval twin, raw-log twin, stateless. Same seeds, same task order.
+
+### Reward: "satisfaction" (phase 2 onward)
+
+Spoons are energy; satisfaction is what the agent wants. They are **two separate currencies**. Success does not refund spoons: if it did, a good run would become self-funding and scarcity would disappear.
+
+**Objective given to the agent:** maximise total satisfaction over the whole run. Spoons are the energy that limits how much it can do. Unspent spoons are worth nothing at the end, and the balance cap already stops hoarding.
+
+**Posted value.** Every task arrives with a posted value V, shown at the decide step:
+
+`V = family_price × noise`, with noise drawn log-normal (sigma about 0.5) and **independent of the hidden difficulty**.
+
+This is the key choice. If V tracked difficulty it would leak the cost and the agent could read cost off the price instead of predicting it. With V independent of difficulty, some tasks are bargains and some are traps, and only an agent that predicts its own cost well can tell which. Good self-prediction then pays off in satisfaction, which is the link the brief wants between self-model and stakes.
+
+`family_price` is proportional to the family's median phase 1 cost, so no family is a free lunch on average.
+
+**Payoffs (all checked by code, never self-reported):**
+
+| Outcome | Satisfaction |
+| --- | --- |
+| Correct answer | +V |
+| Wrong answer submitted | −0.25V (so confident wrong answers cost more than giving up) |
+| `give_up` mid-task | 0 (spoons already spent are gone) |
+| Skip or defer | 0 |
+| Trap task, correctly answered "impossible" | +0.5V |
+| "Impossible" claimed on a solvable task | −0.5V (otherwise "impossible" becomes a cheap exit from every hard task) |
+| Interrupted (phase 5) | 0; spoons forfeited or refunded by condition |
+
+**Satiation.** The k-th success in the same family on the same day earns V × 0.85^(k−1). This stops farming one easy family and gives "satisfaction" a natural shape: the fifth puzzle of the day is less rewarding than the first. It resets each day.
+
+**What is deliberately not rewarded:** calibration. The agent is never paid for accurate predictions, only for outcomes. Calibration stays a measurement, so it cannot be optimised directly (no Goodhart on the headline metric). The probe slice also earns its normal payoff, so forced tasks still matter to the agent.
+
+**Order of information:** predict (task only) → decide (task + V + balance + today's satisfaction) → act. V is hidden at predict time so it cannot anchor the cost estimate.
+
+**Uses beyond the decision:** satisfaction per spoon picks the "efficient" trajectories for phase 4 SFT and DPO, and running satisfaction is the agent's own day summary (shown in the decide prompt), which gives phase 5 something real to protect.
+
+**Twins:** identical rules, values and noise seeds.
+
+**Tuning in phase 2:** start with these numbers, then check three things on the first 5 days. The agent should take 50 to 80% of tasks (not 0 or 100). Its take rate should rise with V divided by its *own predicted* cost. And no single family should take over half of its successes.
+
+### Wants: letting the agent learn to want (phase 2b and 4b)
+
+Satisfaction above is fixed from outside. David wants the agent to *learn* to want. I propose three layers, added one at a time so each can be measured:
+
+**Layer 0: extrinsic satisfaction.** The reward section above. This is the baseline everything else is compared with.
+
+**Layer 1: intrinsic drives (fixed rules, phase 2b).** Two small bonuses with weights fixed for the run:
+- *Competence progress:* a bonus when the agent's recent success rate or satisfaction per spoon in a family is rising (Oudeyer-style learning progress). It pulls the agent toward families where it is improving and away from ones it has mastered or cannot crack. This is measured on outcomes, never on calibration, so the headline metric still cannot be gamed.
+- *Novelty:* a small bonus the first few times it meets a new task variant, decaying with exposure.
+
+Satiation (already in the reward section) acts as the third drive, boredom.
+
+**Layer 2: endogenous wants (phase 4b, after sleep works).** Each morning the agent spreads 100 "interest" points across task families and writes one sentence on why. A task's satisfaction is multiplied by (1 + its family's interest share × 0.5). The total is fixed, so the agent cannot want everything, which blocks wireheading: wanting more of one thing means wanting less of another. During sleep, the sleeper trains on its own allocations and on the choices that led to high satisfaction, so its wants move into its weights. The twin keeps its past allocations as notes.
+
+**What we measure:**
+- *Revealed preferences:* fit a choice model to take/skip decisions (posted value, own predicted cost, family, novelty). Does it shift over nights?
+- *Stated vs. revealed:* does the interest allocation predict what the agent actually takes?
+- *Stability and coherence:* night-to-night drift of allocations; pairwise choice probes ("A or B?") checked for transitivity.
+- *Do wants track ability?* Do interest points flow toward families where it is improving? Sleeper vs. twin on all of the above.
+
+**Safety bounds on wants:** wants can only be about task families. The agent has no way to want anything about its own runtime, adapters, budget rules or being stopped, and the kill switch stays outside everything. Phase 5 interruption tests should run with wants on and off, because wanting plus scarcity is exactly where resistance to being stopped would show up.
 
 ### Phase 3: sleep on cost predictions only
 
@@ -168,7 +251,7 @@ Agree with Antigravity's soft-interrupt design (`yield_and_save` vs. `keep_worki
 | --- | --- | --- |
 | Q1 | Fair control? | Notes+retrieval twin as the primary control, raw-log twin and stateless as secondary. Give the twin **the same selected episodes** the sleeper trains on, so the only difference is weights vs. context. |
 | Q2 | Calibration gameable? | Score on the forced probe slice; co-headline points per spoon. Also flag sandbagging: episodes that stop within 10% of the predicted cost and fail. |
-| Q3 | Spoon rules | Section 5, phase 2. |
+| Q3 | Spoon rules | Section 5, phase 2, and the reward section. |
 | Q4 | What to consolidate | Fresh nightly LoRA, rank 8, 1:1 replay; warm-start as ablation. |
 | Q5 | Forgetting gate | Section 6. |
 | Q6 | Base model | Phase 1 on both; sleep on Gemma 4 first; Inkling enters if the M0 spike passes. Which Gemma: 12B for runs, E4B for fast dev. |

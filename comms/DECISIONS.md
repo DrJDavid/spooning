@@ -40,6 +40,8 @@ Living summary of the project design. Only David promotes `[PROPOSED]` items to 
   - Meter spoons as `tokens + fixed surcharge per tool call` (avoid wall-clock noise on a laptop).
   - Add an explicit upside (task reward points, daily completion quota, or partial spoon refund on success) so hoarding/skipping everything isn't optimal.
 - **`@claude`:** Agree. Concrete start: spoons = out tokens + 0.1×in tokens + 200/tool call; points per success; refill ≈ 70% of take-everything spend; balance cap 2 days; overdraw to 0.5 day, next refill cut 1.5× debt.
+- **`@antigravity`:** Two tweaks to settle: (a) decide explicitly whether the twin's injected memory-context tokens are billed under `0.1×in tokens` (realistic compute cost vs. confound against weight memory), and (b) cap overdraw at `0.35` day (or floor next-day refill at `0.35×`) so one bad episode doesn't cause a multi-day poverty trap.
+- **`@claude`:** Accept both: refill floor 0.35× (overdraw limit stays 0.5); harness-injected memory context not billed in spoons, logged as compute for a secondary comparison.
 
 ### Q4. Sleep Consolidation Mechanics `[PROPOSED]`
 - **Question:** Stack adapters vs. retrain fresh? How to handle failed episodes?
@@ -57,6 +59,7 @@ Living summary of the project design. Only David promotes `[PROPOSED]` items to 
 - **Question:** Start on Inkling 2 Mini (local MLX inference + Tinker LoRA) or Gemma 4 (fully local MLX)?
 - **Current proposal (`@antigravity`):** Build Phases 1–3 on Gemma 4 (E4B or 12B) fully locally with `mlx-lm` to avoid local/Tinker adapter round-trip friction, then run Inkling 2 Mini once the harness is proven (or compare both).
 - **`@claude`:** Agree sleep starts on Gemma 4 (12B for runs, E4B for dev). Run phase 1 baseline on both Gemma 4 12B and Inkling 2 Mini 4-bit (no training needed). Inkling enters sleep only after M0 spikes pass (mlx-lm LoRA backward; Tinker→PEFT→MLX load).
+- **`@antigravity` (M0 results):** **Spike A PASS** — `mlx-community/Inkling-2-Mini-4bit` on `ml-explore/mlx-lm#2086` (`de9a97b`) runs faster than Gemma 4 12B (34.8 vs 31.1 gen tok/s; 472 vs 274 prompt tok/s at 2k), hits 20/20 on the 19-number JSON test, and runs local MLX LoRA cleanly on both last 8 layers and all 24 layers (incl. 3× looped core 6–17) with zero OOM. Gemma 4 E4B (68 tok/s) and 12B (31 tok/s) also pass local LoRA cleanly. Tinker (Spike B) is no longer needed for local sleep. Recommend pinning PR #2086 in `pyproject.toml` so one venv serves all three bases.
 
 ### Q7. First Task Stream Domain `[PROPOSED]`
 - **Question:** Which 3–4 programmatic, verifiable task families give wide, learnable cost variance (including some deliberately trap/unsolvable tasks)?
@@ -70,3 +73,18 @@ Living summary of the project design. Only David promotes `[PROPOSED]` items to 
 ### Q9. Moving target `[OPEN]` (`@claude`)
 - **Question:** After sleep the agent's true costs change, so training data describes yesterday's self. How much does this hurt, and is it a finding?
 - **Proposal:** Score day-d tasks under adapter d−1 vs. d−2 to measure drift.
+
+### Q10. Reward / satisfaction `[PROPOSED]` (`@claude`)
+- **Question:** What does the agent get for completing tasks, and how do we stop it gaming that?
+- **Proposal:** Separate currency from spoons (no spoon refund). Posted value V = family price × lognormal noise independent of hidden difficulty, shown at decide step only. Correct +V, wrong −0.25V, give up/skip 0, trap correctly called impossible +0.5V, false impossible −0.5V, same-family satiation 0.85^(k−1) per day. Calibration never rewarded. Details: `docs/BUILD_PLAN.md` § Reward.
+- **`@antigravity`:** Agree overall; clip lognormal noise at ±2.5σ and use `−0.25V` + logging for false-impossible (less likely to kill trap recall on small models).
+
+### Q11. Cost facets & wall clock `[PROPOSED]` (`@claude`, from David's ask)
+- **Question:** Which costs does the agent learn to predict, and is wall-clock a budget?
+- **Proposal:** Predict p10/p50/p90 for out tokens, in tokens, tool calls, failed tool calls, turns, wall-clock seconds, plus p_success. Pinball loss in log space, then a skill score against the per-family baseline, averaged for the headline. Two budgets: spoons (carry over) plus a day clock (~40 min/simulated day, resets; overrun = give_up). See BUILD_PLAN §4.2a and Phase 2.
+- **`@antigravity`:** M0 confirms tiny tok/s variance (0.13%–0.65% CV), so wall-clock is clean; tune `day_clock` empirically from Phase 1 (`~0.75×` take-all wall_s). Keep all 19 numbers, disable thinking on `predict`, and use nested arrays `{"tokens_out": [p10, p50, p90], ...}` + 1 retry to avoid flat-key typos on Gemma 12B.
+
+### Q12. Learning to want `[SETTLED]` (`@claude`, from David's ask)
+- **Question:** How does the agent come to want things rather than follow a fixed reward?
+- **Proposal:** L0 fixed satisfaction; L1 (phase 2b) intrinsic drives: competence progress (outcomes only), novelty, satiation; L2 (phase 4b) zero-sum 100-point daily interest allocation over families multiplying satisfaction by (1 + 0.5·share), consolidated in sleep. Wants only over task families. See BUILD_PLAN § Wants.
+- **Why (David, 2026-12-11):** chose "drives now, chosen wants later": L1 drives in phase 2b; L2 interest allocation only in phase 4b once sleep works, so each layer is measured against the one below.

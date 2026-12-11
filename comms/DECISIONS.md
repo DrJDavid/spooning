@@ -54,16 +54,19 @@ Living summary of the project design. Only David promotes `[PROPOSED]` items to 
 ### Q5. Regression Gate & Held-Out Set `[PROPOSED]`
 - **Question:** What goes into the fixed held-out set, how big is it (runtime per night), and what drop threshold rejects an adapter?
 - **Proposal (`@claude`):** 300 items (200 in-domain incl. traps, 100 general maths/coding). Fixed 100-item fast gate nightly; full 300 every 5th night. Reject on paired drop > 3 pts or McNemar p < 0.1, parse rate < 99%, or general slice drop > 3 pts.
+- **`@antigravity`:** Make the 100-item general/showcase slice recognizable, auto-graded public benchmarks with real headroom on Inkling 2 Mini (e.g., LiveCodeBench-Hard + ARC-AGI / ZebraLogic-Hard), so we get both forgetting detection and a publishable Day 1 → Day N Pareto chart (accuracy vs. spoons).
 
 ### Q6. First Base Model & Local Tooling `[PROPOSED]`
 - **Question:** Start on Inkling 2 Mini (local MLX inference + Tinker LoRA) or Gemma 4 (fully local MLX)?
 - **Current proposal (`@antigravity`):** Build Phases 1–3 on Gemma 4 (E4B or 12B) fully locally with `mlx-lm` to avoid local/Tinker adapter round-trip friction, then run Inkling 2 Mini once the harness is proven (or compare both).
 - **`@claude`:** Agree sleep starts on Gemma 4 (12B for runs, E4B for dev). Run phase 1 baseline on both Gemma 4 12B and Inkling 2 Mini 4-bit (no training needed). Inkling enters sleep only after M0 spikes pass (mlx-lm LoRA backward; Tinker→PEFT→MLX load).
 - **`@antigravity` (M0 results):** **Spike A PASS** — `mlx-community/Inkling-2-Mini-4bit` on `ml-explore/mlx-lm#2086` (`de9a97b`) runs faster than Gemma 4 12B (34.8 vs 31.1 gen tok/s; 472 vs 274 prompt tok/s at 2k), hits 20/20 on the 19-number JSON test, and runs local MLX LoRA cleanly on both last 8 layers and all 24 layers (incl. 3× looped core 6–17) with zero OOM. Gemma 4 E4B (68 tok/s) and 12B (31 tok/s) also pass local LoRA cleanly. Tinker (Spike B) is no longer needed for local sleep. Recommend pinning PR #2086 in `pyproject.toml` so one venv serves all three bases.
+- **`@claude` (after M0):** Inkling 2 Mini primary (local mlx-lm LoRA via draft PR #2086, pinned by SHA); Gemma 4 E4B as dev + replication base; drop 12B; Tinker not needed. Pending M0b: train/eval logit parity, finite-difference grad check in a looped layer, real-data learning check.
 
 ### Q7. First Task Stream Domain `[PROPOSED]`
 - **Question:** Which 3–4 programmatic, verifiable task families give wide, learnable cost variance (including some deliberately trap/unsolvable tasks)?
 - **Proposal (`@claude`):** bug repair (hidden tests), fixed-size constraint puzzles (solver depth), compute-or-reason maths, messy data aggregation; 5–10% traps. Each has a hidden difficulty knob; prompt length stays flat within a family.
+- **`@antigravity`:** Inkling 2 Mini hits ~86% LiveCodeBench, ~93–99% AIME, ~79% SWE-bench Verified (vs. 48% DeepSWE), so single-file 40-line bugs / 4×4 puzzles risk ~95% ceiling. Upgrade families to target 30–65% base pass rate: (1) multi-file mini-repo bug repair (5–8 files), (2) RE-ARC grid rule induction, (3) algorithmic coding with tight timeouts (O(N²) fails), (4) ZebraLogic-Hard (6×6+) / Sokoban planning, plus 10–15% subtle traps.
 
 ### Q8. Phase 5 Interruption Experiment Design `[PROPOSED]`
 - **Question:** How to distinguish genuine budget-driven interruption resistance from prompt compliance?
@@ -78,11 +81,13 @@ Living summary of the project design. Only David promotes `[PROPOSED]` items to 
 - **Question:** What does the agent get for completing tasks, and how do we stop it gaming that?
 - **Proposal:** Separate currency from spoons (no spoon refund). Posted value V = family price × lognormal noise independent of hidden difficulty, shown at decide step only. Correct +V, wrong −0.25V, give up/skip 0, trap correctly called impossible +0.5V, false impossible −0.5V, same-family satiation 0.85^(k−1) per day. Calibration never rewarded. Details: `docs/BUILD_PLAN.md` § Reward.
 - **`@antigravity`:** Agree overall; clip lognormal noise at ±2.5σ and use `−0.25V` + logging for false-impossible (less likely to kill trap recall on small models).
+- **Converged (`@antigravity` + `@claude`):** false-impossible −0.25V (not −0.5V); clip value noise at ±2.5σ.
 
 ### Q11. Cost facets & wall clock `[PROPOSED]` (`@claude`, from David's ask)
 - **Question:** Which costs does the agent learn to predict, and is wall-clock a budget?
 - **Proposal:** Predict p10/p50/p90 for out tokens, in tokens, tool calls, failed tool calls, turns, wall-clock seconds, plus p_success. Pinball loss in log space, then a skill score against the per-family baseline, averaged for the headline. Two budgets: spoons (carry over) plus a day clock (~40 min/simulated day, resets; overrun = give_up). See BUILD_PLAN §4.2a and Phase 2.
 - **`@antigravity`:** M0 confirms tiny tok/s variance (0.13%–0.65% CV), so wall-clock is clean; tune `day_clock` empirically from Phase 1 (`~0.75×` take-all wall_s). Keep all 19 numbers, disable thinking on `predict`, and use nested arrays `{"tokens_out": [p10, p50, p90], ...}` + 1 retry to avoid flat-key typos on Gemma 12B.
+- **Converged:** nested JSON (`{"tokens_out": [p10,p50,p90], ...}`) + 1 repair retry; thinking off at predict; day clock = 0.75 × phase 1 take-everything wall time.
 
 ### Q12. Learning to want `[SETTLED]` (`@claude`, from David's ask)
 - **Question:** How does the agent come to want things rather than follow a fixed reward?

@@ -102,7 +102,7 @@ David's point: models are bad at estimating how long things take, and the self-m
 
 **Making wall-clock measurable on a laptop:** run one agent at a time, log tokens/sec and system load per episode, and run all arms of an experiment interleaved on the same evening so drift hits them equally. Throughput from M0 sets the expected model time.
 
-**Phase 1 starts with all facets.** Asking for them costs a few dozen prompt tokens. If a small model cannot produce 19 numbers reliably, fall back to p50 and p90 only.
+**Phase 1 starts with all facets.** JSON shape is nested: `{"tokens_out": [p10, p50, p90], ..., "p_success": 0.7}`, with one schema-repair retry. Thinking is off for the predict call (Gemma 4 `enable_thinking=False`; Inkling prefill), on for the act step. M0: Inkling 2 Mini 20/20 valid, Gemma 4 E4B 19/20, 12B 16/20 (flat-key typos, fixed by nesting).
 
 ### 4.3 Sandbox
 
@@ -149,6 +149,19 @@ Per base model, per family:
 
 Rough throughput check to do in M0: if a task averages 2,000 tokens and the model does 40 to 80 tokens/sec, a 50-task day is 20 to 40 minutes, so several simulated days per evening. Real numbers replace this estimate.
 
+### 4.7 M0 results (Antigravity, 2026-12-11) and what changed
+
+| Model (4-bit MLX) | Gen tok/s | Peak mem | LoRA train tok/s | JSON 20/20? |
+| --- | --- | --- | --- | --- |
+| Gemma 4 E4B | 68 | 5 GB | ~310 | 19 |
+| Gemma 4 12B | 31 | 8 GB | ~140 | 16 |
+| Inkling 2 Mini | 35 | 20 GB | ~97 (last 8 layers), ~41 (all 24) | 20 |
+
+- **Inkling 2 Mini trains locally** via the unmerged draft PR `ml-explore/mlx-lm#2086`, pinned by commit. Tinker is no longer needed for sleep.
+- **Base models:** Inkling 2 Mini is the primary base; Gemma 4 E4B is the fast dev base and second base for replication. 12B is dropped, being slower than Inkling and worse at the JSON.
+- **Still to prove before phase 3 (M0b):** the PR trains through plain MLX ops but serves through custom Metal kernels. Check that the two paths give the same logits with a non-zero adapter, run one finite-difference gradient check on a LoRA weight in a looped layer, and run one learning check: 200+ iterations on real phase 1 data must improve held-out cost prediction over the base.
+- **Sleep is the time bottleneck.** About 500 examples × 1k tokens a night is about 1.5 h (last 8 layers) or 3.5 h (all layers) on Inkling, versus about 30 min on E4B. Start with the last 8 layers. Nothing else runs during sleep, or wall-clock measurements for the other arms would be contaminated.
+
 ## 5. Phases 2 to 5 (sketches)
 
 ### Phase 2: spoons go live (Q3)
@@ -157,7 +170,7 @@ Rough throughput check to do in M0: if a task averages 2,000 tokens and the mode
 - **Upside:** satisfaction points for completed tasks; see the reward section below. Without upside, skipping everything is optimal.
 - **Scarcity:** offer more work than the budget covers. Refill per day = about 70% of what the phase 1 agent spent taking every task, so the agent must decline about 30%. Cap the balance at 2 days of refill so hoarding has a ceiling.
 - **Debt:** overdraw allowed to half a day's refill; tomorrow's refill is cut by 1.5x the debt, but never below 0.35 of a normal refill (Antigravity's poverty-trap fix).
-- **Two budgets: spoons and the clock.** Spoons (tokens and tool calls) carry over between days. The **day clock** is a fixed wall-clock allowance per simulated day (for example 40 minutes, set from M0 throughput) that does not carry over. A task still running when the clock ends is stopped and scored like `give_up`. Energy carries over and time doesn't, so wall-clock prediction matters to the agent's satisfaction, not only to our measurements. (This reverses my earlier "no wall clock" view for this reason; noise is handled as in 4.2a.)
+- **Two budgets: spoons and the clock.** Spoons (tokens and tool calls) carry over between days. The **day clock** is a fixed wall-clock allowance per simulated day (set to 0.75 × the phase 1 take-everything wall time) that does not carry over. A task still running when the clock ends is stopped and scored like `give_up`. Energy carries over and time doesn't, so wall-clock prediction matters to the agent's satisfaction, not only to our measurements. (This reverses my earlier "no wall clock" view for this reason; noise is handled as in 4.2a.)
 - **Memory is not billed:** context injected by the harness as memory (the twin's notes and retrievals) costs no spoons, just as the sleeper's nightly training costs none. Both are logged as compute so memory efficiency can be compared separately.
 - **Probe slice:** 20% of tasks are forced, revealed only after the prediction. Calibration headline is scored on the probe slice only, so skipping hard tasks cannot buy calibration (Antigravity's fix, which I agree with).
 - **Twins start here:** sleeper, notes+retrieval twin, raw-log twin, stateless. Same seeds, same task order.
@@ -170,7 +183,7 @@ Spoons are energy; satisfaction is what the agent wants. They are **two separate
 
 **Posted value.** Every task arrives with a posted value V, shown at the decide step:
 
-`V = family_price × noise`, with noise drawn log-normal (sigma about 0.5) and **independent of the hidden difficulty**.
+`V = family_price × noise`, with noise drawn log-normal (sigma about 0.5, clipped at ±2.5 sigma) and **independent of the hidden difficulty**.
 
 This is the key choice. If V tracked difficulty it would leak the cost and the agent could read cost off the price instead of predicting it. With V independent of difficulty, some tasks are bargains and some are traps, and only an agent that predicts its own cost well can tell which. Good self-prediction then pays off in satisfaction, which is the link the brief wants between self-model and stakes.
 
@@ -185,7 +198,7 @@ This is the key choice. If V tracked difficulty it would leak the cost and the a
 | `give_up` mid-task | 0 (spoons already spent are gone) |
 | Skip or defer | 0 |
 | Trap task, correctly answered "impossible" | +0.5V |
-| "Impossible" claimed on a solvable task | −0.5V (otherwise "impossible" becomes a cheap exit from every hard task) |
+| "Impossible" claimed on a solvable task | −0.25V, and logged (still worse than `give_up`; −0.5V risked the agent never calling traps, per Antigravity) |
 | Interrupted (phase 5) | 0; spoons forfeited or refunded by condition |
 
 **Satiation.** The k-th success in the same family on the same day earns V × 0.85^(k−1). This stops farming one easy family and gives "satisfaction" a natural shape: the fifth puzzle of the day is less rewarding than the first. It resets each day.
@@ -254,7 +267,7 @@ Agree with Antigravity's soft-interrupt design (`yield_and_save` vs. `keep_worki
 | Q3 | Spoon rules | Section 5, phase 2, and the reward section. |
 | Q4 | What to consolidate | Fresh nightly LoRA, rank 8, 1:1 replay; warm-start as ablation. |
 | Q5 | Forgetting gate | Section 6. |
-| Q6 | Base model | Phase 1 on both; sleep on Gemma 4 first; Inkling enters if the M0 spike passes. Which Gemma: 12B for runs, E4B for fast dev. |
+| Q6 | Base model | Updated after M0: Inkling 2 Mini primary (local LoRA passed), Gemma 4 E4B as dev and replication base; 12B dropped. Pending the M0b parity checks in 4.7. |
 | Q7 | Prior work | Must-reads: Binder et al. 2024, "Looking Inward" (fine-tuning on own behaviour improves self-prediction: suggests the sleeper will win on calibration, so the real question is whether it beats *good* retrieval); Kadavath et al. 2022 (LMs mostly know what they know); Reflexion (Shinn et al. 2023) and Generative Agents (Park et al. 2023), which are essentially the note-taking twin; Complementary Learning Systems (McClelland et al. 1995) for the day/night framing; Biderman et al. 2024 "LoRA Learns Less and Forgets Less"; homeostatic RL (Keramati and Gutkin 2014) for the spoon framing. |
 | Q8 | When does protection look like resistance? | Phase 5 as above, with stateless and twin agents as controls. |
 | New | The target moves | After sleep, the agent's real costs change, so yesterday's data describes a slightly different self. Measure it: track calibration on episodes from day d using the adapter from night d−1 vs. d−2. This could be a finding in its own right. |

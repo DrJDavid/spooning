@@ -80,14 +80,28 @@ def train_lora_mlx(
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     elapsed_s = time.perf_counter() - t0
-    ok = proc.returncode == 0 and (adapter_dir / "adapters.safetensors").exists()
+    adapter_file = adapter_dir / "adapters.safetensors"
+    ok = proc.returncode == 0 and adapter_file.exists()
+    nan_err = ""
+    if ok:
+        try:
+            import mlx.core as mx
+
+            weights = mx.load(str(adapter_file))
+            bad = [k for k, v in weights.items() if bool(mx.any(~mx.isfinite(v)).item())]
+            if bad:
+                ok = False
+                nan_err = f"\nAdapter contains non-finite (NaN/Inf) weights in {len(bad)} tensors (e.g. {bad[0]})."
+        except Exception as e:
+            ok = False
+            nan_err = f"\nFailed to validate adapter weights: {e}"
     return TrainResult(
         ok=ok,
         adapter_dir=adapter_dir,
         elapsed_s=round(elapsed_s, 2),
         returncode=proc.returncode,
         stdout_tail=proc.stdout[-2000:],
-        stderr_tail=proc.stderr[-2000:],
+        stderr_tail=(proc.stderr[-1800:] + nan_err),
     )
 
 

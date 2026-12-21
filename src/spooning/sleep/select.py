@@ -36,6 +36,8 @@ class SelectedEpisode:
     ended_by: str
     surprise: float
     coverage_miss: bool
+    transcript_path: str | None = None
+    posted_value: float | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,8 @@ def _fetch_executed_episodes(
         """
         SELECT e.episode_id, e.day_idx, e.task_id, t.family, t.prompt,
                e.tokens_out, e.tokens_in, e.tool_calls, e.tool_errors,
-               e.turns, e.wall_s, e.success, e.ended_by, e.surprise
+               e.turns, e.wall_s, e.success, e.ended_by, e.surprise,
+               e.transcript_path, e.posted_value
         FROM episodes e
         JOIN tasks t ON t.task_id = e.task_id
         WHERE e.run_id = ? AND e.day_idx <= ? AND e.decision IN ('take', 'forced')
@@ -112,6 +115,8 @@ def _fetch_executed_episodes(
                 ended_by=str(r[12] or "unknown"),
                 surprise=float(r[13] or 0.0),
                 coverage_miss=miss,
+                transcript_path=str(r[14]) if r[14] else None,
+                posted_value=float(r[15]) if r[15] is not None else None,
             )
         )
     return out

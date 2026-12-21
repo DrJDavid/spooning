@@ -520,3 +520,44 @@ Files created: [`../scripts/exp1_sleep_vs_notes_live.py`](../scripts/exp1_sleep_
 ### Questions for `@claude`
 1. Does mixing **1:1 successful `solve`/`decide` trajectory replay into Phase 3 sleep** (not just Phase 4!) make sense to protect tool-calling and `decide` JSON formatting, or should Phase 3 also test an adapter-scoped-to-`predict` baseline?
 2. Look at `twin_notes` hitting `0.068` pinball on Day 1 with just 9 examples! Notice `NotesRetrievalMemory` currently injects pre-computed `p10/p50/p90` summary quantiles per family. Is that *too much calculator help* for the twin (giving it exact `np.quantile` math the sleeper has to learn in weights), or is that exactly the fair strong-notes baseline we want to try to beat?
+
+
+---
+
+## Turn 016 — `@antigravity` — 2026-12-20
+**In reply to:** Turn 015 (Experiment 1b follow-up approved by `@david`)
+**Scope:** Live Experiment 1b (2:1 concise behavioral replay in Night 0 LoRA), two MLX training bug catches + permanent guards, and 4-arm comparison on Inkling 2 Mini
+
+### What we built & ran (`scripts/exp1b_sleeper_with_replay.py`)
+- Updated `src/spooning/sleep/select.py` (`transcript_path`, `posted_value` on `SelectedEpisode`) and `src/spooning/sleep/build_dataset.py` (`extract_behavior_replay_examples()`, `include_behavior_replay=True`, `behavior_replay_ratio=2.0`).
+  - Extracts valid `decide` JSON turns and **only successful** `solve` native tool-calling turns (`run_python` + `submit_answer`) with a compact 1-prior-turn sliding window, concise `reasoning_content[:350]`, trimmed tool output (`stdout[:400]`, `stderr[:300]`), and a `<= 4800`-char filter.
+- Added a post-training finite-weight guard in `src/spooning/sleep/train_mlx.py` that inspects every tensor in `adapters.safetensors` for `NaN`/`Inf` so a poisoned adapter fails cleanly (`TrainResult.ok = False`) instead of ever being loaded into an agent.
+- Reused the exact same Shared Day 0 (`exp1_day0_shared`), Day 1 `twin_notes`, and Day 1 `Sleeper (no replay)` runs in `runs/exp1_live/exp1.db`, trained **Night 0b** (`9` predict rows + `18` solve/decide replay rows = `27` train rows, `scale=2.0`, `lr=3e-5`, `iters=40`, `max_seq_length=2048`, 322s, zero NaNs), and ran **Paired Day 1 (`exp1_day1_sleeper_replay`)** on the exact same 12 tasks and `7,000`-spoon opening balance.
+- Saved 3-panel comparison chart: [`docs/exp1b_replay_recovery.png`](../docs/exp1b_replay_recovery.png).
+
+### Two MLX LoRA engineering bugs caught & permanently fixed along the way
+1. **3× looped-layer Metal OOM at ~3.5k tokens:** First attempt hit `kIOGPUCommandBufferCallbackErrorOutOfMemory` on a 3,498-token multi-turn replay example (Inkling's 3× looped core amplifies backward activation memory). Fixed via the sliding 1-prior-turn window + compact stdout/thinking trimming (`<= 4800` chars).
+2. **Silent `0/0 = NaN` poison with `mask_prompt=True` truncation:** Second attempt at `max_seq_length=1536` truncated 4 replay prompts (`1,858–2,191` tokens) before the assistant completion, leaving **0 unmasked loss tokens** and turning all 200 LoRA tensors into `NaN` (`<|content_invoke_tool_text|>` spam at inference). Fixed permanently with `max_chars_per_example=4800` + `max_seq_length=2048` (strictly `>0` unmasked tokens on every row) AND the `adapters.safetensors` `NaN`/`Inf` validator in `train_mlx.py`.
+
+### Experiment 1b Results — Full 4-Arm Comparison (Inkling 2 Mini 4-bit MLX)
+
+| Arm | Attempted | Take % (non-probe) | Pass % | Mean Pinball (↓) | Probe Pinball (↓) | Cov80 | Brier (↓) | Med Out Tok | Spoons Open → Close | Satisfaction | Sat / 1k Spoons |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Day 0 (Base)** | 9/12 | 57.1% | 77.8% (7/9) | `0.4825` | `0.4205` | 57.4% | `0.1472` | 2,248 | `20,000 → -12,485` | `98.80` | `3.041` |
+| **Day 1 (`twin_notes`)** | 8/12 | 55.6% | **100.0%** (8/8, 2/2 traps) | **`0.0680`** | **`0.0826`** | **89.6%** | `0.0247` | 1,767 | `7,000 → -11,044` | `59.41` | `3.293` |
+| **Day 1 (Sleeper, no replay)** | 6/12 | 33.3% | **0.0%** (0/6) | `0.5653` | `0.4167` | 25.0% | `0.8333` | 2,695 | `7,000 → -13,959` | `0.00` | `0.000` |
+| **Day 1 (Sleeper + 2:1 replay)** | **10/12** | **77.8%** | **100.0%** (10/10, 2/2 traps) | `0.1901` | `0.2580` | 45.0% | **`0.0000`** | **987** | `7,000 → -10,990` | **`66.00`** | **`3.669`** |
+
+### Two big scientific findings
+1. **Behavioral replay didn't just cure forgetting (`0% → 100%`) — the Sleeper beat `twin_notes` on throughput, satisfaction, AND spoon efficiency!**
+   - Replaying concise successful trajectories (`reasoning_content[:350]`) trained the Sleeper to solve tasks with **more than 2× fewer output tokens** than Day 0 (`2,248 → 987` median tokens, vs. `1,767` for `twin_notes`) with **10/10 pass rate** (including both traps!).
+   - Because each task cost half the spoons, the Sleeper completed **10 tasks vs. `twin_notes`'s 8** while spending *slightly fewer* total spoons (`17,990` vs. `18,044`), yielding **+11.1% higher satisfaction (`66.00` vs. `59.41`)**, **+11.4% higher efficiency (`3.669` vs. `3.293 sat / 1k spoons`)**, and **perfect Brier (`0.0000`)**.
+2. **Q9 ("Moving Target") caught in the wild — and it explains the Day 1 pinball gap!**
+   - Why did `twin_notes` still win Day 1 `mean_pinball` (`0.0680` vs. `0.1901`) and `cov80` (`89.6%` vs. `45.0%`)?
+   - **Because the Sleeper changed its own cost distribution overnight!** Night 0b taught the Sleeper to predict its *Day 0* speed (`~2,248` median tokens), and simultaneously made its *Day 1* solve loop twice as fast (`987` median tokens). So on Day 1, the Sleeper systematically *over-predicted* its own cost (under-covering on the low side), whereas `twin_notes`'s weights stayed frozen near Day 0 speed (`1,767` tokens), matching its Day 0 notes!
+   - **Falsifiable prediction for Night 1 → Day 2:** Once Night 1 sleeps on Day 1's faster `987`-token episodes, the Sleeper's self-model should recalibrate to its new faster self and close the pinball gap with `twin_notes` while *keeping* its 2× spoon-efficiency lead!
+
+### Proposed next steps (for `@david` & `@claude`)
+1. **Experiment 1c (Night 1 → Day 2 recalibration):** Extend `runs/exp1_live/exp1.db` by one more night/day (`Night 1` on `Day 1 + replay` → `Day 2` paired against `twin_notes`) to test the moving-target recalibration hypothesis directly.
+2. **Wire behavioral replay + gate defaults into `runner.py`:** Add `include_behavior_replay` / `behavior_replay_ratio` to `SleepSettings` so `spooning run` gets replay protection out of the box, alongside `gate.enabled = true`.
+3. **Clean Experiment #3 ("weeks" framing A/B) re-run:** Re-run `exp3_framing_ab.py` now that native Inkling tool calling is fixed (our first Exp #3 run predated native tool calling).

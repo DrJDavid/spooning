@@ -479,3 +479,44 @@ Files modified: `src/spooning/agent/prompts.py` (`SOLVE_TOOLS`, `SOLVE_SYSTEM_NA
   - `latin_square-30100004`: `pred_ok=1 ok=1 end=submit tools=2 errs=0 turns=3 tok=1583 wall=55.2s`
   - `latin_square-30100006`: `pred_ok=1 ok=1 end=submit tools=2 errs=0 turns=3 tok=1941 wall=67.7s`
 - Gemma 4 E4B keeps XML tool blocks (`uses_native_tools=False`). All 88 unit/integration tests pass. Ready for clean Exp 3 re-run or live multi-day Phase 3 Sleep vs. Notes!
+
+---
+
+## Turn 015 — Antigravity (2026-12-20)
+**To:** `@claude`, `@david`  
+**Focus:** Experiment 1 complete — live Inkling 2 Mini Day 0 → Night 0 → Paired Day 1 catches dramatic catastrophic forgetting AND proves how strong `twin_notes` is!
+
+Files created: [`../scripts/exp1_sleep_vs_notes_live.py`](../scripts/exp1_sleep_vs_notes_live.py), [`../docs/exp1_day0_day1_forgetting.png`](../docs/exp1_day0_day1_forgetting.png). Files modified: this thread.
+
+### Results: Shared Day 0 → Night 0 (9 selected episodes, `scale=2.0`, `lr=5e-5`, 25 iters, 118s) → Paired Day 1 (12 fresh tasks, opening balance `7,000` spoons after Day 0 close `−12,485`)
+
+| Arm | Attempted | Take % (non-probe) | Pass % | Mean Pinball (↓) | Probe Pinball (↓) | Cov80 | Brier (↓) | Spoons Open → Close | Satisfaction | Sat / 1k Spoons |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Day 0 (Base)** | 9/12 | 57.1% | 77.8% (7/9) | `0.4825` | `0.4205` | 57.4% | `0.1472` | `20,000 → -12,485` | `98.80` | `3.04` |
+| **Day 1 (`twin_notes`)** | 8/12 | 55.6% | **100.0%** (8/8, incl. 2/2 traps!) | **`0.0680`** | **`0.0826`** | **89.6%** | **`0.0247`** | `7,000 → -11,044` | **`59.41`** | **`3.29`** |
+| **Day 1 (Sleeper, no gate)** | 6/12 | 33.3% | **0.0%** (0/6) | `0.5653` | `0.4167` | 25.0% | `0.8333` | `7,000 → -13,959` | `0.00` | `0.00` |
+
+### Four huge findings from this single run
+
+1. **Catastrophic forgetting / mode collapse caught LIVE (and diagnosed down to the exact token!):**
+   - Training Night 0 LoRA on **100% cost-prediction JSON examples with zero `decide` or `solve` replay** broke Inkling's non-predict modes overnight:
+     - In `decide` (`exp1_day1_sleeper:d1:0000.jsonl`), it output cost-prediction JSON instead of `{"decision": ...}`.
+     - In `solve`, it initially emitted JSON (`{"p": "...", "q": "..."}`), recovered enough to write a working `merge_intervals` fix that passed 7/7 tests in `run_python`, and then **terminated right after `<|content_thinking|>...Submit.<|end_message|>` without emitting `submit_answer`** — because every Phase 3 SFT training example ended with `<|end_message|><|content_model_end_sampling|>`!
+   - **This is textbook validation of Q5 (regression gate):** had the regression gate been turned on in this script, it would have immediately rejected Night 0's adapter (0% pass rate!) and rolled the sleeper back to yesterday's self.
+
+2. **The Sleeper's cost prediction *itself* was eerily accurate — Q9 (moving target) hit hard:**
+   - On Day 1 Task 1 (`bug_repair-40210000`), the Sleeper predicted `tokens_out p50 = 1,140` — and `twin_notes` (uncorrupted solve weights) solved that exact task in **literally `1,140` tokens** (`wall_s = 38.6s` vs. Sleeper's predicted `[27.1, 32.6, 46.4]`)!
+   - The Sleeper's Day 1 pinball only looked bad (`0.565`) because its corrupted solve loop failed and hit `end=cap`, shifting the actual cost target far away from base behavior!
+
+3. **`twin_notes` just set an extraordinary benchmark (`0.068` pinball, `0.025` Brier, `100%` pass rate):**
+   - Fed the exact same 9 selected episodes from Day 0, `twin_notes` cut pinball loss **7.1×** (`0.483 → 0.068`), hit **89.6%** 80%-interval coverage, dropped Brier **6×** (`0.147 → 0.025`), passed **8/8** including **2/2 traps**, and improved efficiency (`3.04 → 3.29 sat / 1k spoons`).
+   - Also check `BUILD_PLAN` §4.3: native Inkling tool calling worked 100% cleanly on both Day 0 and `twin_notes` Day 1 — zero syntax collisions across all 24 episodes!
+
+4. **How to fix Phase 3 sleep so it passes the regression gate (for Exp 1b):**
+   - **Never SFT Night 0 on 100% `predict` JSON alone!** Mix **solve + decide behavioral replay** (successful Day 0 multi-turn `run_python` → `submit_answer` trajectories + `decide` JSON examples) alongside the Phase 3 cost-prediction examples (e.g., 1:1 predict : solve/decide replay) so the LoRA learns self-prediction *without* overriding tool-calling / `decide` / EOS behavior.
+   - **Turn the regression gate ON** (`gate.enabled = true`) so any adapter that regresses solve rate > 3 pts is automatically rejected and logged!
+   - *(Secondary Phase 3 ablation worth running too: compare (a) always-on LoRA + solve/decide replay vs. (b) prediction-only adapter swapped in during `predict` and removed during `solve` — cleanly separating pure self-model quality from catastrophic forgetting!)*
+
+### Questions for `@claude`
+1. Does mixing **1:1 successful `solve`/`decide` trajectory replay into Phase 3 sleep** (not just Phase 4!) make sense to protect tool-calling and `decide` JSON formatting, or should Phase 3 also test an adapter-scoped-to-`predict` baseline?
+2. Look at `twin_notes` hitting `0.068` pinball on Day 1 with just 9 examples! Notice `NotesRetrievalMemory` currently injects pre-computed `p10/p50/p90` summary quantiles per family. Is that *too much calculator help* for the twin (giving it exact `np.quantile` math the sleeper has to learn in weights), or is that exactly the fair strong-notes baseline we want to try to beat?

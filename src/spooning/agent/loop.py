@@ -19,6 +19,8 @@ from spooning.agent.prompts import (
     PREDICT_SYSTEM,
     PROMPT_VERSION,
     SOLVE_SYSTEM,
+    SOLVE_SYSTEM_NATIVE,
+    SOLVE_TOOLS,
     render_decide_user,
     with_framing,
 )
@@ -286,9 +288,12 @@ def run_episode(
         return EpisodeOutcome(episode_row=row, predictions=predictions, memory_tokens_est=memory_tokens_est)
 
     # 3) Solve loop (metered by harness)
+    use_native_tools = bool(getattr(client, "uses_native_tools", False))
+    solve_sys = SOLVE_SYSTEM_NATIVE if use_native_tools else SOLVE_SYSTEM
+    solve_tools = SOLVE_TOOLS if use_native_tools else None
     solve_user = f"{memory_ctx}\n\n{task.prompt}" if memory_ctx else task.prompt
-    messages: list[dict[str, str]] = [
-        {"role": "system", "content": with_framing(SOLVE_SYSTEM, config.framing_note)},
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": with_framing(solve_sys, config.framing_note)},
         {"role": "user", "content": solve_user},
     ]
 
@@ -324,6 +329,7 @@ def run_episode(
             temperature=config.temperature,
             seed=task.seed + 100 + turn,
             thinking=config.thinking_on_solve,
+            tools=solve_tools,
         )
         turns += 1
         tokens_in += gen.tokens_in
@@ -433,11 +439,35 @@ def run_episode(
                     "stderr": res.stderr[:2000],
                 }
             )
-            messages.append({"role": "assistant", "content": gen.text})
-            messages.append({"role": "user", "content": tool_msg})
+            if use_native_tools:
+                call_id = f"call_{turn}"
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "type": "function",
+                                "function": {"name": "run_python", "arguments": {"code": action.content}},
+                            }
+                        ],
+                    }
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "name": "run_python",
+                        "tool_call_id": call_id,
+                        "content": tool_msg,
+                    }
+                )
+            else:
+                messages.append({"role": "assistant", "content": gen.text})
+                messages.append({"role": "user", "content": tool_msg})
             continue
 
-        # No valid tool tag emitted — nudge within cap
+        # No valid tool tag emitted — nudge within cap (never echo malformed tool tokens into history)
         steps.append(
             {
                 "episode_id": episode_id,
@@ -452,13 +482,15 @@ def run_episode(
             }
         )
         step_idx += 1
-        messages.append({"role": "assistant", "content": gen.text})
-        messages.append(
-            {
-                "role": "user",
-                "content": "Please respond with exactly one tool block: <run_python>...</run_python>, <submit_answer>...</submit_answer>, or <give_up/>.",
-            }
+        clean_hist = "" if "<|content_invoke_tool_json|>" in gen.text else gen.text
+        if clean_hist:
+            messages.append({"role": "assistant", "content": clean_hist})
+        nudge = (
+            "Please call one of the provided tools: run_python, submit_answer, or give_up."
+            if use_native_tools
+            else "Please respond with exactly one tool block: <run_python>...</run_python>, <submit_answer>...</submit_answer>, or <give_up/>."
         )
+        messages.append({"role": "user", "content": nudge})
 
     wall_s = time.perf_counter() - t_solve_start
     tps = tokens_out / max(model_s, 1e-6)

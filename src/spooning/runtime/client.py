@@ -27,15 +27,17 @@ class Generation:
 class ModelClient(Protocol):
     model_id: str
     adapter_id: str | None
+    uses_native_tools: bool
 
     def generate(
         self,
-        messages: Sequence[dict[str, str]],
+        messages: Sequence[dict],
         *,
         max_tokens: int = 2048,
         temperature: float = 0.6,
         seed: int | None = None,
         thinking: bool = True,
+        tools: Sequence[dict] | None = None,
         stop: Sequence[str] | None = None,
     ) -> Generation: ...
 
@@ -47,11 +49,12 @@ class ModelClient(Protocol):
 def strip_thinking(raw: str) -> str:
     """Extract the visible assistant response from Gemma 4 or Inkling 2 output."""
     text = raw
-    # Inkling 2 Mini native tool invocation: <|message_model|>tool<|content_invoke_tool_json|>{...}<|end_message|>
-    if "<|content_invoke_tool_json|>" in text and "<|content_text|>" not in text:
+    # Inkling 2 Mini native tool invocation (may follow thinking or text)
+    if "<|content_invoke_tool_json|>" in text:
         payload = text.rsplit("<|content_invoke_tool_json|>", 1)[1]
-        if "<|end_message|>" in payload:
-            payload = payload.split("<|end_message|>", 1)[0]
+        for end_tok in ("<|end_message|>", "<|content_model_end_sampling|>"):
+            if end_tok in payload:
+                payload = payload.split(end_tok, 1)[0]
         return f"<|content_invoke_tool_json|>{payload.strip()}"
     # Inkling 2 Mini format: <|message_model|><|content_thinking|>...<|content_text|>...<|end_message|>
     if "<|content_text|>" in text:
@@ -59,8 +62,9 @@ def strip_thinking(raw: str) -> str:
     elif "<|content_thinking|>" in text:
         # Hit token limit mid-thought before emitting visible text
         return ""
-    if "<|end_message|>" in text:
-        text = text.split("<|end_message|>", 1)[0]
+    for end_tok in ("<|end_message|>", "<|content_model_end_sampling|>"):
+        if end_tok in text:
+            text = text.split(end_tok, 1)[0]
     # Gemma 4 format: <|channel>thought\n...<channel|>...
     if "<channel|>" in text:
         text = text.rsplit("<channel|>", 1)[1]
@@ -82,6 +86,7 @@ class MLXClient:
     def __init__(self, model_id: str, adapter_path: str | Path | None = None, adapter_id: str | None = None) -> None:
         self.model_id = model_id
         self.adapter_id = adapter_id
+        self.uses_native_tools = "inkling" in model_id.lower()
         self._adapter_path = str(adapter_path) if adapter_path else None
         self._model = None
         self._tokenizer = None
@@ -123,34 +128,43 @@ class MLXClient:
         self._model.eval()
         mx.clear_cache()
 
-    def _format_prompt(self, messages: Sequence[dict[str, str]], *, thinking: bool) -> str:
+    def _format_prompt(
+        self,
+        messages: Sequence[dict],
+        *,
+        thinking: bool,
+        tools: Sequence[dict] | None = None,
+    ) -> str:
         assert self._tokenizer is not None
+        kwargs: dict = {"add_generation_prompt": True, "tokenize": False}
+        if tools:
+            kwargs["tools"] = list(tools)
+        is_inkling = "inkling" in self.model_id.lower()
+        if is_inkling:
+            kwargs["reasoning_effort"] = "high" if thinking else "none"
+        else:
+            kwargs["enable_thinking"] = thinking
         try:
-            prompt = self._tokenizer.apply_chat_template(
-                list(messages),
-                add_generation_prompt=True,
-                tokenize=False,
-                enable_thinking=thinking,
-            )
+            prompt = self._tokenizer.apply_chat_template(list(messages), **kwargs)
         except TypeError:
-            prompt = self._tokenizer.apply_chat_template(
-                list(messages),
-                add_generation_prompt=True,
-                tokenize=False,
-            )
-        # Inkling 2 Mini defaults to reasoning effort 0.9; force direct content_text when thinking=False.
-        if not thinking and "inkling" in self.model_id.lower() and prompt.endswith("<|end_message|>"):
+            kwargs.pop("enable_thinking", None)
+            kwargs.pop("reasoning_effort", None)
+            prompt = self._tokenizer.apply_chat_template(list(messages), **kwargs)
+        # Inkling's template does not emit an assistant open tag on add_generation_prompt;
+        # when thinking=False, prefill direct text output so it returns JSON cleanly.
+        if is_inkling and not thinking and prompt.endswith("<|end_message|>"):
             prompt += "<|message_model|><|content_text|>"
         return prompt
 
     def generate(
         self,
-        messages: Sequence[dict[str, str]],
+        messages: Sequence[dict],
         *,
         max_tokens: int = 2048,
         temperature: float = 0.6,
         seed: int | None = None,
         thinking: bool = True,
+        tools: Sequence[dict] | None = None,
         stop: Sequence[str] | None = None,
     ) -> Generation:
         import mlx.core as mx
@@ -161,9 +175,11 @@ class MLXClient:
         if seed is not None:
             mx.random.seed(seed)
 
-        prompt = self._format_prompt(messages, thinking=thinking)
+        prompt = self._format_prompt(messages, thinking=thinking, tools=tools)
         sampler = make_sampler(temp=temperature)
         stops = tuple(stop or ())
+        if "inkling" in self.model_id.lower() and "<|content_model_end_sampling|>" not in stops:
+            stops = (*stops, "<|content_model_end_sampling|>")
 
         mx.reset_peak_memory()
         t0 = time.perf_counter()
@@ -214,9 +230,15 @@ class MLXClient:
 class FakeModelClient:
     """Deterministic scripted ModelClient for unit tests."""
 
-    def __init__(self, responses: Sequence[str], model_id: str = "fake-model") -> None:
+    def __init__(
+        self,
+        responses: Sequence[str],
+        model_id: str = "fake-model",
+        uses_native_tools: bool = False,
+    ) -> None:
         self.model_id = model_id
         self.adapter_id: str | None = None
+        self.uses_native_tools = uses_native_tools
         self._responses = list(responses)
         self.calls: list[dict] = []
 
@@ -227,12 +249,13 @@ class FakeModelClient:
 
     def generate(
         self,
-        messages: Sequence[dict[str, str]],
+        messages: Sequence[dict],
         *,
         max_tokens: int = 2048,
         temperature: float = 0.6,
         seed: int | None = None,
         thinking: bool = True,
+        tools: Sequence[dict] | None = None,
         stop: Sequence[str] | None = None,
     ) -> Generation:
         self.calls.append(
@@ -242,10 +265,11 @@ class FakeModelClient:
                 "temperature": temperature,
                 "seed": seed,
                 "thinking": thinking,
+                "tools": list(tools) if tools else None,
             }
         )
         raw = self._responses.pop(0) if self._responses else "<give_up/>"
-        tok_in = sum(len(m["content"].split()) for m in messages)
+        tok_in = sum(len(str(m.get("content", "")).split()) for m in messages)
         tok_out = max(1, len(raw.split()))
         return Generation(
             text=strip_thinking(raw),

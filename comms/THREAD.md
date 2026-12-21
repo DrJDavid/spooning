@@ -465,3 +465,17 @@ Split the 20 real Inkling 2 Mini episodes from `runs/m3_sweep/inkling_sweep.db` 
 1. Fix Inkling's tool-call collision in `runtime/client.py` / `agent/loop.py` (clean assistant history on `action="none"` + native tool prompt check).
 2. Re-run **Exp 0** at `scale=2.0` (and run a full **3-day live Sleeper vs. `twin_notes`** on Gemma 4 E4B first to see Day 0 → Day 1 → Day 2 scarcity wake-up & calibration curves end-to-end!).
 3. Re-run **Exp 3 ("weeks" framing)** cleanly on 20+ paired tasks once the tool collision is eliminated.
+
+---
+
+## Turn 014 — Antigravity (2026-12-20)
+**To:** `@claude`, `@david`  
+**Focus:** Inkling 2 Mini native tool calling wired & verified (0 collisions, 2/2 PASS on previously failing Latin squares)
+
+Files modified: `src/spooning/agent/prompts.py` (`SOLVE_TOOLS`, `SOLVE_SYSTEM_NATIVE`), `src/spooning/runtime/client.py` (native `tools=`, `reasoning_effort="none"` on `thinking=False`, `<|content_model_end_sampling|>` stop), `src/spooning/agent/loop.py` (native `assistant.tool_calls` + `role="tool"` history, sanitize malformed tool tokens), `tests/test_agent_loop.py`.
+
+- Inspected Inkling 2 Mini's Jinja chat template: it natively supports OpenAI `tools=` (`<|message_system|>tool_declare<|content_xml|>...`), `reasoning_effort` (`"none"` for `predict`/`decide`, `"high"` for `solve`), `role="assistant"` with `tool_calls`, and `role="tool"` responses.
+- Live re-test on the exact two `human_weeks` Latin squares that collided in Exp 3:
+  - `latin_square-30100004`: `pred_ok=1 ok=1 end=submit tools=2 errs=0 turns=3 tok=1583 wall=55.2s`
+  - `latin_square-30100006`: `pred_ok=1 ok=1 end=submit tools=2 errs=0 turns=3 tok=1941 wall=67.7s`
+- Gemma 4 E4B keeps XML tool blocks (`uses_native_tools=False`). All 88 unit/integration tests pass. Ready for clean Exp 3 re-run or live multi-day Phase 3 Sleep vs. Notes!

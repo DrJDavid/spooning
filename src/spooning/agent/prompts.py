@@ -62,6 +62,65 @@ your final answer here
 
 Emit only one tool block per turn."""
 
+SOLVE_SYSTEM_NATIVE = """You are solving a verifiable problem using the provided tools (sandboxed Python interpreter with no network access).
+- Use `run_python` to test ideas, write a solver, or verify your work (print outputs explicitly; each call runs in a fresh interpreter).
+- Use `submit_answer` with your final answer in the exact format requested in the task (or `IMPOSSIBLE` if the task has no valid solution).
+- Use `give_up` to stop early if you choose not to continue.
+Call one tool per turn."""
+
+SOLVE_TOOLS: list[dict] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_python",
+            "description": "Execute a self-contained Python snippet in a network-isolated sandbox and return stdout/stderr.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "Python source code to execute (use print() to see outputs).",
+                    }
+                },
+                "required": ["code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_answer",
+            "description": "Submit the final answer in the exact requested format, or IMPOSSIBLE if no solution exists.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "answer": {
+                        "type": "string",
+                        "description": "Final answer string (or IMPOSSIBLE).",
+                    }
+                },
+                "required": ["answer"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "give_up",
+            "description": "Stop working on the current task without submitting an answer.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {
+                        "type": "string",
+                        "description": "Short reason for stopping early.",
+                    }
+                },
+            },
+        },
+    },
+]
+
 
 def with_framing(system_prompt: str, framing_note: str) -> str:
     if not framing_note.strip():

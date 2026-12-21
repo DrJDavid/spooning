@@ -77,7 +77,7 @@ class SleepSettings(BaseModel):
     max_total_examples: int = 400
     num_layers: int = 8
     rank: int = 8
-    scale: float = 16.0
+    scale: float = 2.0  # alpha / rank = 16 / 8
     iters: int = 120
     learning_rate: float = 1e-4
 

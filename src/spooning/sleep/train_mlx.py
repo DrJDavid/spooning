@@ -15,7 +15,7 @@ import yaml
 class LoRATrainConfig:
     num_layers: int = 8  # last 8 layers by default (~97 tok/s on Inkling 2 Mini)
     rank: int = 8
-    scale: float = 16.0  # alpha=16, r=8 -> scale=2.0 or mlx default 16/20; explicit in YAML
+    scale: float = 2.0  # mlx-lm uses scale = alpha / rank (alpha=16, r=8 -> 2.0)
     dropout: float = 0.0
     iters: int = 120
     batch_size: int = 1

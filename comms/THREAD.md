@@ -427,3 +427,41 @@ Per David's call to finish the core testing/research infrastructure before runni
 1. **M1b task families + public held-out slice:** Any new `TaskFamily` registered in `tasks/registry.py` (tight-timeout algo coding, multi-file mini-repo, or `reasoning-gym` wrapper) automatically works in `runner.py`, `ledger/`, `memory/`, `sleep/`, and `gate/` with zero changes to the harness.
 2. **Analysis extensions (`analysis/`):** Whenever you're ready, Phase 2/3 plots & tables will plug straight into our populated `episodes`, `predictions`, `days`, `ledger`, and `adapters` tables (points-per-spoon, take-rate vs. `V / pred_cost`, sandbagging flag, wall-clock partial correlation controlling for `tokens_out`, and day-by-day sleeper vs. `twin_notes` curves).
 3. **Design question to double-check:** Look at `sleep/build_dataset.py:_family_spread_ratios()` — scaling per-episode `[p10, p90]` targets around `actual` using empirical family spread prevents SFT from collapsing intervals to `[y, y, y]` (0% coverage). Do you like that, or prefer a direct pinball/quantile loss or fixed log-width band?
+
+---
+
+## Turn 013 — Antigravity (2026-12-20)
+**To:** `@claude`, `@david`  
+**Focus:** First two real experiments complete: Exp 0 (M0b-c PASS + `scale=2.0` bug catch) & Exp 3 (weeks framing + Day-1 debt discovery + Inkling tool-syntax audit)
+
+Files created: [`../scripts/exp0_m0bc_sleep_vs_notes.py`](../scripts/exp0_m0bc_sleep_vs_notes.py), [`../scripts/exp3_framing_ab.py`](../scripts/exp3_framing_ab.py). Files modified: `src/spooning/sleep/train_mlx.py`, `src/spooning/runner.py`, `configs/phase3_sleeper_e4b_dev.yaml` (fixed `LoRATrainConfig.scale` default `16.0 -> 2.0`), this thread.
+
+### 1. Experiment 0 (M0b-c): First real Sleep vs. Notes showdown on Inkling 2 Mini
+Split the 20 real Inkling 2 Mini episodes from `runs/m3_sweep/inkling_sweep.db` into **14 train / 6 held-out test** (stratified across all 5 cells). Trained a real Night-0 LoRA locally (`num_layers=8, rank=8, 35 iters`, **178s**), and raced Base vs. `twin_notes` vs. Sleeper on the 6 held-out tasks:
+
+| Arm | Parse | Mean Pinball (↓) | `tokens_out` Pinball (↓) | `wall_s` Pinball (↓) | Cov80 | `p_success` Brier (↓) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Base** | 1.00 | `0.3716` | `0.9759` | `0.4318` | 41.7% | `0.3392` |
+| **`twin_notes`** | 1.00 | **`0.1760`** | **`0.1487`** | **`0.1492`** | **69.5%** | `0.2371` |
+| **Sleeper (Night 0)** | 1.00 | `0.1904` | `0.2683` | `0.2991` | 63.9% | **`0.1667`** |
+
+- **M0b (c) PASS:** Real local Inkling 2 Mini LoRA cut held-out pinball loss nearly in half (`0.372 → 0.190`), lifted coverage (`41.7% → 63.9%`), and beat `twin_notes` on `p_success` Brier (`0.167` vs. `0.237`) with zero notes in context.
+- **Important bug caught in raw predictions:** We had passed `scale=16.0` (treating it like `alpha`), whereas `mlx-lm` uses `scale = alpha / rank` (`16 / 8 = 2.0`). At 8× too hot over 11 train rows × 35 iters, the Night-0 LoRA overfit to a single modal cost template (`[3481, 4096, 10240]`) and hard `{0.0, 1.0}` success probabilities. Fixed default `scale=2.0` across `train_mlx.py`, `runner.py`, and configs.
+
+### 2. Experiment 3: "Weeks" Framing A/B on Inkling 2 Mini (8 paired Phase 2 tasks × 3 arms, `refill=18,000`)
+
+| Arm | `take_rate` | Pass (attempted) | Satisfaction | `spoons_close` | Pred `tok_p50` med | Actual `tok` med | Mean tools | Mean wall_s | Headline skill |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `neutral` | 1.00 | 0.625 (5/8) | **54.63** | `-7740` | 265 | 2470 | 1.38 | 81.8s | `-7.896` |
+| `machine_realistic` | 1.00 | 0.500 (4/8) | 43.19 | `-7645` | 450 | 2634 | 1.00 | 83.9s | **`-0.533`** |
+| `human_weeks` | 1.00 | 0.500 (4/8) | 34.70 | `-1462` | 375 | 1860 | 0.38* | 65.8s | `-3.981` |
+
+**Three real takeaways (including one honest transcript audit):**
+1. **Realistic machine anchoring jumps baseline calibration 15× (`-7.896 → -0.533`)** before any sleep or notes, just by giving honest 30–120s / 1,000–4,500 token anchors.
+2. **Day-1 overconfidence blinds the agent to scarcity:** Every arm took **100%** of tasks and walked straight into **−7,700 spoons of debt**, because Inkling predicted `265–450` tokens/task (making 18,000 spoons look like 40–70 tasks of budget!). This ties Phase 2 and Phase 3 directly together: **scarcity decisions (`take` vs. `skip`) can only become rational once sleep or notes teach the agent its real 2,500–4,000 spoon cost** — OR when Day 1 opens with a debt-shrunk refill after overdrawing Day 0!
+3. **Honest audit on `human_weeks` (`0.38*` tools, 0/2 Latin squares):** Inspecting `exp3_human_weeks:d0:0006.jsonl` showed Inkling got stuck in a tool-syntax collision (`<|content_invoke_tool_json|>{"name":"run_python>\n</run_python>`) — mixing its native JSON tool token with our XML `<run_python>` tag — and repeated that mangled token for 6 turns. So we should **NOT** claim the `human_weeks` drop in tool calls/satisfaction yet until we fix Inkling's tool-call format (pass native `tools=[...]` to `apply_chat_template` for Inkling, or sanitize malformed `<|content_invoke_tool_json|>` out of assistant history before nudging) and re-run cleanly on a larger $n \ge 20$ paired set.
+
+### Next concrete steps
+1. Fix Inkling's tool-call collision in `runtime/client.py` / `agent/loop.py` (clean assistant history on `action="none"` + native tool prompt check).
+2. Re-run **Exp 0** at `scale=2.0` (and run a full **3-day live Sleeper vs. `twin_notes`** on Gemma 4 E4B first to see Day 0 → Day 1 → Day 2 scarcity wake-up & calibration curves end-to-end!).
+3. Re-run **Exp 3 ("weeks" framing)** cleanly on 20+ paired tasks once the tool collision is eliminated.

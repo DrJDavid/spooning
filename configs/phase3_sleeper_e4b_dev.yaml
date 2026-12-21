@@ -38,7 +38,7 @@ sleep:
   max_total_examples: 200
   num_layers: 8
   rank: 8
-  scale: 16.0
+  scale: 2.0
   iters: 60
   learning_rate: 0.0001
 

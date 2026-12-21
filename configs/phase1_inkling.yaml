@@ -1,0 +1,25 @@
+run_id: phase1_inkling_baseline
+phase: 1
+agent_kind: stateless
+base_model: mlx-community/Inkling-2-Mini-4bit
+db_path: runs/phase1_inkling.db
+
+stream:
+  seed: 101
+  n_days: 1
+  tasks_per_day: 60
+  trap_rate: 0.10
+  knobs:
+    bug_repair:
+      n_bugs: 3
+      n_visible: 1
+    latin_square:
+      n: 6
+
+episode:
+  framing: neutral
+  temperature: 0.6
+  max_turns: 6
+  max_episode_tokens: 6144
+  tool_timeout_s: 5.0
+  thinking_on_solve: true

@@ -1,0 +1,33 @@
+run_id: exp3_human_weeks_inkling
+phase: 2
+agent_kind: stateless
+base_model: mlx-community/Inkling-2-Mini-4bit
+db_path: runs/exp3_framing.db
+
+stream:
+  seed: 301
+  n_days: 1
+  tasks_per_day: 30
+  trap_rate: 0.10
+  probe_rate: 0.20
+  knobs:
+    bug_repair:
+      n_bugs: 3
+      n_visible: 1
+    latin_square:
+      n: 6
+
+episode:
+  # Compare across: neutral | machine_realistic | human_weeks
+  framing: human_weeks
+  temperature: 0.6
+  max_turns: 6
+  max_episode_tokens: 6144
+  tool_timeout_s: 5.0
+
+economy:
+  daily_refill: 35000.0
+  day_clock_s: 2400.0
+  family_prices:
+    bug_repair: 10.0
+    latin_square: 15.0

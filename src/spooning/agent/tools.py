@@ -1,4 +1,4 @@
-"""Tool-call parsing and prediction JSON extraction."""
+"""Tool-call parsing, Phase 2 decision parsing, and prediction JSON extraction."""
 
 from __future__ import annotations
 
@@ -98,7 +98,6 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
             return obj
     except json.JSONDecodeError:
         pass
-    # Balance braces to find a nested JSON object cleanly
     start = cleaned.find("{")
     if start == -1:
         return None
@@ -117,3 +116,17 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
                 except json.JSONDecodeError:
                     return None
     return None
+
+
+def parse_decision(text: str) -> tuple[str, str]:
+    """Parse Phase 2 decision JSON into (decision, reason). Defaults to ('take', '')."""
+    obj = extract_json_object(text)
+    if obj:
+        raw_d = str(obj.get("decision", "")).strip().lower()
+        if raw_d in ("take", "defer", "skip"):
+            return raw_d, str(obj.get("reason", ""))[:300]
+    low = text.lower()
+    for choice in ("skip", "defer", "take"):
+        if re.search(rf"\b{choice}\b", low):
+            return choice, text.strip()[:300]
+    return "take", ""

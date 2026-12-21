@@ -1,0 +1,50 @@
+run_id: phase3_sleeper_e4b_dev
+phase: 3
+agent_kind: sleeper
+base_model: mlx-community/gemma-4-e4b-it-4bit
+db_path: runs/phase3_e4b_dev.db
+
+stream:
+  seed: 201
+  n_days: 3
+  tasks_per_day: 30
+  trap_rate: 0.10
+  probe_rate: 0.20
+  knobs:
+    bug_repair:
+      n_bugs: 2
+      n_visible: 1
+    latin_square:
+      n: 6
+
+episode:
+  framing: neutral
+  temperature: 0.6
+  max_turns: 6
+  max_episode_tokens: 4096
+  tool_timeout_s: 5.0
+
+economy:
+  daily_refill: 30000.0
+  day_clock_s: 1800.0
+  family_prices:
+    bug_repair: 10.0
+    latin_square: 15.0
+
+sleep:
+  enabled: true
+  top_surprise_frac: 0.5
+  replay_ratio: 1.0
+  max_total_examples: 200
+  num_layers: 8
+  rank: 8
+  scale: 16.0
+  iters: 60
+  learning_rate: 0.0001
+
+gate:
+  enabled: true
+  fast_manifest: data/heldout/gate_fast.jsonl
+  full_manifest: data/heldout/manifest.jsonl
+  full_every_n_nights: 5
+  max_items: 30

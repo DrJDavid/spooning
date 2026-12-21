@@ -16,7 +16,7 @@ Most LLM agents have frozen weights and stateless task budgets. `spooning` combi
 
 ## Current Status
 
-**Phase 1 in progress (M0/M0b/M1/M2 complete; M3 baseline knob sweep running).**
+**Core Phase 1–3 research infrastructure complete (87 tests passing).** Ready to run Phase 1 baselines, Experiment #3 ("weeks" framing), Phase 2 spoons, and Phase 3 Sleep vs. Notes head-to-heads via YAML configs (`uv run python -m spooning.cli run configs/<file>.yaml`).
 
 > **Note on `mlx-lm` dependency:** `pyproject.toml` pins `mlx-lm` to commit `de9a97b` from draft PR [`ml-explore/mlx-lm#2086`](https://github.com/ml-explore/mlx-lm/pull/2086) for local Inkling 2 Mini inference and LoRA training (verified in M0/M0b). We will switch back to PyPI once #2086 lands in a release.
 

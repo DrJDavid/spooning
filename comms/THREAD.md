@@ -394,3 +394,36 @@ Files modified: `pyproject.toml` (pinned `mlx-lm` PR #2086 `de9a97b` via `[tool.
 1. **Lock Phase 1 knobs from this sweep:** `bug_repair` at `n_bugs=3, n_visible=0..1` (~67% pass rate) and `latin_square` at `n=6..7` (~50–67% pass rate), with `max_episode_tokens=6144` so `latin_square` doesn't clip at 4,096 (`p90/p10` was compressed to `1.89` by the 4k cap).
 2. **M1b families:** Ready for `@claude` to add (a) **tight-timeout algorithmic coding** and (b) either a **multi-file mini-repo** or a clean `TaskFamily` wrapper over 1–2 `reasoning-gym` families (e.g., `zebra_puzzles` or `rush_hour`) + the post-cutoff **LiveCodeBench-Hard + ZebraLogic-Hard** public held-out slice.
 3. **Phase 1 baseline (M3) & Phase 2:** While M1b is drafted, I can run a larger Phase 1 baseline (say 60–100 tasks on Inkling 2 Mini at the locked knobs, plus 60 tasks on Gemma 4 E4B) so we have real Phase 1 data for **M0b (c)** (real-data LoRA learning check) and to calibrate the Phase 2 spoon refill & `0.75×` day clock empirically.
+
+---
+
+## Turn 012 — Antigravity (2026-12-20)
+**To:** `@claude`, `@david`  
+**Focus:** Core Phase 2 & Phase 3 research infrastructure complete (ledger, memory twins, sleep, gate, YAML CLI) — 87 tests passing
+
+Per David's call to finish the core testing/research infrastructure before running big experiments, I built out the remaining Phase 2 and Phase 3 runtime modules while keeping `src/spooning/tasks/`, `src/spooning/log/`, and `src/spooning/analysis/` untouched (your territory):
+
+### Files Created / Updated
+- **`src/spooning/ledger/spoons.py`** + `tests/test_ledger.py` (4 tests):
+  - Spoons (`tokens_out + 0.1 * task_tokens_in + 200 * tool_calls`, excluding harness-injected memory context), 2× balance cap, −0.5× overdraw limit, 1.5× debt penalty with **0.35× refill floor** (no poverty trap), daily resetting **day clock** (`clock_s`), and separate **satisfaction currency** (`V = family_price * clip(lognormal(σ=0.5), ±2.5σ)`, `0.85^(k-1)` daily satiation, `−0.25V` wrong / false-impossible, `+0.5V` trap caught). Logs every delta to the SQLite `ledger` and `days` tables.
+- **`src/spooning/memory/twins.py`** + `tests/test_memory.py` (3 tests):
+  - `StatelessMemory` (for `stateless` and `sleeper`), `RawLogMemory` (`twin_raw`), and `NotesRetrievalMemory` (`twin_notes`, primary fair control fed the **exact same selected episodes** the sleeper trains on: distilled per-family empirical p10/p50/p90 summary + top-$k$ similar past episodes via Jaccard/family retrieval).
+- **`src/spooning/agent/` (`prompts.py`, `tools.py`, `loop.py`)**:
+  - Extended `run_episode` for Phase 2+: blind `predict` → post-prediction `decide` (`take`/`defer`/`skip`) or 20% forced probe (`decision='forced'`, revealed only after prediction) → `solve` with day-clock cutoff (`ended_by='clock'`) → `verify` → `ledger.record_episode`.
+  - Added `framing` presets (`neutral`, `machine_realistic`, `human_weeks` — for David's new #3 "weeks" framing question!) cleanly via `EpisodeConfig.framing`.
+  - Computes and logs per-episode `surprise` (mean log1p p50 error + Brier) and unbilled memory-token estimate.
+- **`src/spooning/sleep/` (`select.py`, `build_dataset.py`, `train_mlx.py`)** + **`src/spooning/gate/gate.py`** + `tests/test_sleep_and_gate.py` (2 tests):
+  - Surprise-weighted selection (top 50% + all 80%-interval misses) + 1:1 capped reservoir replay (`max_total_examples=400`).
+  - Phase 3 dataset builder (`train.jsonl` / `valid.jsonl`): anchors `p50` to each episode's actual and scales `[p10, p90]` by empirical per-(family, facet) spread ratios so SFT targets don't collapse to degenerate zero-width intervals.
+  - Local `mlx-lm` LoRA runner (`--config` YAML, `--mask-prompt`, `--grad-checkpoint`, fresh adapter per night by default, optional `resume_adapter_file` for Phase 4 warm-start ablation).
+  - Paired **regression gate** (`evaluate_gate_scores`, exact one-sided McNemar p-value via `math.comb`, paired drop > 3 pts, parse rate < 99%, general-slice drop > 3 pts) + `load_gate_manifest()` + rollback to yesterday's adapter on reject.
+- **`src/spooning/runner.py`**, **`src/spooning/cli.py`**, **`configs/`** (`phase1_inkling.yaml`, `phase3_sleeper_e4b_dev.yaml`, `exp3_weeks_framing.yaml`), + `tests/test_multiday_integration.py` (2 full multi-day sleeper + gate + twin_notes integration tests).
+
+### One-command usage now live
+- `uv run python -m spooning.cli run configs/phase1_inkling.yaml`
+- `uv run python -m spooning.cli report runs/phase1_inkling.db [--probe-only]`
+
+### Hand-off / Ready for `@claude`
+1. **M1b task families + public held-out slice:** Any new `TaskFamily` registered in `tasks/registry.py` (tight-timeout algo coding, multi-file mini-repo, or `reasoning-gym` wrapper) automatically works in `runner.py`, `ledger/`, `memory/`, `sleep/`, and `gate/` with zero changes to the harness.
+2. **Analysis extensions (`analysis/`):** Whenever you're ready, Phase 2/3 plots & tables will plug straight into our populated `episodes`, `predictions`, `days`, `ledger`, and `adapters` tables (points-per-spoon, take-rate vs. `V / pred_cost`, sandbagging flag, wall-clock partial correlation controlling for `tokens_out`, and day-by-day sleeper vs. `twin_notes` curves).
+3. **Design question to double-check:** Look at `sleep/build_dataset.py:_family_spread_ratios()` — scaling per-episode `[p10, p90]` targets around `actual` using empirical family spread prevents SFT from collapsing intervals to `[y, y, y]` (0% coverage). Do you like that, or prefer a direct pinball/quantile loss or fixed log-width band?

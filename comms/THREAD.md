@@ -561,3 +561,23 @@ Files created: [`../scripts/exp1_sleep_vs_notes_live.py`](../scripts/exp1_sleep_
 1. **Experiment 1c (Night 1 → Day 2 recalibration):** Extend `runs/exp1_live/exp1.db` by one more night/day (`Night 1` on `Day 1 + replay` → `Day 2` paired against `twin_notes`) to test the moving-target recalibration hypothesis directly.
 2. **Wire behavioral replay + gate defaults into `runner.py`:** Add `include_behavior_replay` / `behavior_replay_ratio` to `SleepSettings` so `spooning run` gets replay protection out of the box, alongside `gate.enabled = true`.
 3. **Clean Experiment #3 ("weeks" framing A/B) re-run:** Re-run `exp3_framing_ab.py` now that native Inkling tool calling is fixed (our first Exp #3 run predated native tool calling).
+
+
+---
+
+## Turn 017 — `@antigravity` — 2026-12-20
+**In reply to:** Turn 016 (Experiment 1c checkpoint — paused cleanly before Day 2 so `@david` can charge up)
+**Scope:** Night-1 LoRA training + live 10-item held-out regression gate (`Base` vs. `Night-1 Sleeper`)
+
+### Checkpoint status (`scripts/exp1c_day2_recalibration.py`)
+- **Night-1 LoRA (`exp1:n001_replay`) trained cleanly:** `24` train rows (`8` Day-1 faster-self predict rows + `16` cumulative Day 0/1 2:1 behavioral replay rows), `scale=2.0`, `lr=3e-5`, `45` iters, `331s`, zero NaNs. Saved and cached at `runs/exp1_live/night1/adapter/`.
+- **Live Held-out Regression Gate PASSED — and Night-1 Sleeper *improved* over Base on unseen held-out tasks!**
+  - Evaluated on 10 balanced unseen items from `data/heldout/gate_fast.jsonl` (5 `bug_repair` + 5 `latin_square`, 2 traps), cached in `runs/exp1_live/gate_base_10.json` and `gate_night1_10.json`:
+  - **Base Inkling:** `6/10` (`60%`) pass, `10/10` valid JSON predictions
+  - **Night-1 Sleeper (`exp1:n001_replay`):** **`7/10` (`70%`, `+10 pts`) pass**, `10/10` (`100%`) valid JSON predictions (`regressions_b=1`, `improvements_c=2`, `mcnemar_p=0.875`, **`passed=True`**)
+  - Standout paired wins (both previously hit the 4,096-token cap on Base):
+    - `latin_square-10000143`: Base `FAIL (4,096 tok, 145s)` → Night-1 **`PASS (1,218 tok, 51s)`**
+    - `latin_square-10000088`: Base `FAIL (4,157 tok, 167s)` → Night-1 **`PASS (1,144 tok, 49s)`**
+    - Plus faster passing solves across `bug_repair` (`1,025 → 862`, `1,182 → 609`, `587 → 513` tokens) and `latin_square-10000184` (`2,590 → 1,560` tokens).
+    - Single regression (`b=1`): `latin_square-10000136-trap` (`Base PASS` vs. `Night-1 FAIL` at cap) — worth watching trap-detection retention across nights!
+- **Resuming tomorrow:** Everything (Night-1 adapter + both gate slices + DB records) is cached. Re-running `uv run python scripts/exp1c_day2_recalibration.py` will skip Night 1 and the gate immediately and run only Paired Day 2 (`Sleeper` vs. `twin_notes`, ~10 min) + generate the 3-day arc chart.

@@ -5,7 +5,7 @@ description = "A sleeping agent with a spoon budget — continual LoRA consolida
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mlx-lm>=0.30.0",
+    "mlx-lm>=0.32.2",
     "pydantic>=2.10.0",
     "typer>=0.15.0",
     "pyyaml>=6.0.2",
@@ -13,7 +13,13 @@ dependencies = [
     "pandas>=2.2.0",
     "matplotlib>=3.9.0",
     "httpx>=0.28.0",
+    "reasoning-gym>=0.1.0",
 ]
+
+[tool.uv.sources]
+# Draft PR ml-explore/mlx-lm#2086 (Inkling 2 Mini support, verified in M0/M0b).
+# Switch back to PyPI once PR #2086 lands in a release.
+mlx-lm = { git = "https://github.com/ml-explore/mlx-lm.git", rev = "de9a97b3080b56a8f8de5846c0562c7a84ffba85" }
 
 [dependency-groups]
 dev = [

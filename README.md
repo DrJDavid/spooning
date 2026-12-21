@@ -16,7 +16,9 @@ Most LLM agents have frozen weights and stateless task budgets. `spooning` combi
 
 ## Current Status
 
-**Phase 0 — Open design & review.** We are finalizing the experimental protocol, task stream, and spoon economy before building Phase 1.
+**Phase 1 in progress (M0/M0b/M1/M2 complete; M3 baseline knob sweep running).**
+
+> **Note on `mlx-lm` dependency:** `pyproject.toml` pins `mlx-lm` to commit `de9a97b` from draft PR [`ml-explore/mlx-lm#2086`](https://github.com/ml-explore/mlx-lm/pull/2086) for local Inkling 2 Mini inference and LoRA training (verified in M0/M0b). We will switch back to PyPI once #2086 lands in a release.
 
 - **[Research Brief](./Research%20brief%20a%20sleeping%20agent%20with%20a%20spoon%20budget.md)** — Full hypothesis, hardware setup (48 GB M4 Pro MacBook Pro), model options (Inkling 2 Mini / Gemma 4), and reviewer questions.
 - **[Build Plan (`docs/BUILD_PLAN.md`)](./docs/BUILD_PLAN.md)** — Detailed Phase 1 architecture, repo layout, SQLite schema, task families, and Phase 2–5 sketches.
